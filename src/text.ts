@@ -165,3 +165,28 @@ const ANSWER_WORDS = (
 export function answerStems(kind: "when" | "yesno"): string[] {
 	return (kind === "when" ? TIME_WORDS : ANSWER_WORDS).map(w => stem(normalize(w)));
 }
+
+// Beginnings of words people use to insult the bot, in Russian, Ukrainian and English
+const INSULT_STEMS = (
+	"дурак дурач дурн дурен дурил тупой тупая тупые тупиц тупорыл тупий тупоголов идиот ідіот дебил дебіл " +
+	"даун аутист лошар лошок чмо чмыр придур кретин урод уродин заткн заткні ебан еблан еблиш уеб уёб пидор пидр " +
+	"підор педик мудак мудил мудень говн гівн гімн сучар бездар долбо довбо бесполез безглузд бестолоч " +
+	"хуесос хуйл хуепл пиздабол пиздобол пиздюк мразь мрази падла падлюк гнида гниды тварь твари скотин " +
+	"ничтожеств нікчем неудачник лузер задрот школот школьнич душнил душніл токсик чушпан чепуш чухан " +
+	"балбес олух бовдур телепн йолоп покидьок вилупок засранец засранц засранець лайно бездарн нубас нубяр " +
+	"идиотин stupid idiot moron retard dumbass asshole loser"
+).split(" ");
+// Short or ambiguous ones only count as whole words ("соси" but not "сосиска")
+const INSULT_WORDS = words(
+	"дура лох лохи лошара тупа нуб нубы клоун клоуна клоуны баран козел козёл свин свинья сука суки курва " +
+		"соси сосни отсоси завали стули замовкни відвали отвали нахуй нахер нафиг нахрен тролль бездарь овощ " +
+		"dumb noob trash stfu fuck clown",
+);
+
+export function isInsult(text: string): boolean {
+	const keys = tokenize(text).map(normalize);
+	if (keys.some(k => k.length >= 3 && INSULT_STEMS.some(prefix => k.startsWith(prefix)))) return true;
+	// "клоун" in a long story is just a word, "ты клоун" is not
+	const exact = keys.filter(k => INSULT_WORDS.has(k)).length;
+	return exact >= 2 || (exact === 1 && keys.length <= 3);
+}

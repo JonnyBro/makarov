@@ -12,8 +12,9 @@ import { client } from "./client.js";
 import { applyRemoval, historyRunning, logChannelHistory, type HistoryStats } from "./collector.js";
 import { generateText, hasEnoughFrom, makeMeme, MIN_AUTHOR_SENTENCES, randomFile, randomUrl } from "./content.js";
 import { contextFor, type ChannelContext } from "./context.js";
-import { resolveEmojis } from "./emoji.js";
-import { resolveMentions } from "./mentions.js";
+import { resolveEmojis, stripEmojis } from "./emoji.js";
+import { genQuote } from "./images.js";
+import { mentionsToNames, resolveMentions } from "./mentions.js";
 import { logError } from "./logger.js";
 import { getSettings, isSettingKey, setSetting, SETTINGS, type SettingKey } from "./settings.js";
 import { forgetAuthor, getChannelType, guildChannels, setChannelType, type ChannelType } from "./storage.js";
@@ -32,6 +33,8 @@ const HELP = [
 	"",
 	"`/gen [text] [user]` - generate text, continuing yours if given, or in the style of `user`",
 	"`/impact [words] [user]`, `/lobster [words] [user]` - meme from a random image of this chat",
+	"`/dialog first second [topic]` - a little scene between two people",
+	"`/horoscope [user]` - today's horoscope, `/quote [user] [words]` - a great quote as a picture",
 	"`/urlgen`, `/attgen` - random link or file from this chat",
 	"`/forget [user]` - delete everything I logged from you (admins can pick a user)",
 	"`/settings` - this server's settings",
@@ -89,6 +92,24 @@ export const commandData = [
 		.setDescription("Oldschool vk subtitled image from a random image of this chat")
 		.addStringOption(o => o.setName("words").setDescription("Topic of the caption"))
 		.addUserOption(o => o.setName("user").setDescription("Caption in the style of this person"))
+		.setContexts(guildOnly),
+	new SlashCommandBuilder()
+		.setName("dialog")
+		.setDescription("A little scene between two people of this chat")
+		.addUserOption(o => o.setName("first").setDescription("Who starts").setRequired(true))
+		.addUserOption(o => o.setName("second").setDescription("Who answers").setRequired(true))
+		.addStringOption(o => o.setName("topic").setDescription("What they talk about"))
+		.setContexts(guildOnly),
+	new SlashCommandBuilder()
+		.setName("horoscope")
+		.setDescription("Today's horoscope, written by this chat")
+		.addUserOption(o => o.setName("user").setDescription("For whom (you by default)"))
+		.setContexts(guildOnly),
+	new SlashCommandBuilder()
+		.setName("quote")
+		.setDescription("A great quote of a person from this chat, as a picture")
+		.addUserOption(o => o.setName("user").setDescription("Whose quote (you by default)"))
+		.addStringOption(o => o.setName("words").setDescription("Topic of the quote"))
 		.setContexts(guildOnly),
 	new SlashCommandBuilder().setName("urlgen").setDescription("Random link from this chat").setContexts(guildOnly),
 	new SlashCommandBuilder().setName("attgen").setDescription("Random file from this chat").setContexts(guildOnly),
@@ -217,10 +238,18 @@ interface StyleTarget {
 	name: string;
 }
 
-function styleTarget(i: Interaction): StyleTarget | null {
-	const user = i.options.getUser("user");
+function styleTarget(i: Interaction, option = "user"): StyleTarget | null {
+	const user = i.options.getUser(option);
 	if (!user) return null;
-	return { id: user.id, name: i.options.getMember("user")?.displayName ?? user.displayName };
+	return { id: user.id, name: i.options.getMember(option)?.displayName ?? user.displayName };
+}
+
+function selfTarget(i: Interaction): StyleTarget {
+	return { id: i.user.id, name: i.member.displayName };
+}
+
+async function render(i: Interaction, text: string) {
+	return i.channel ? resolveEmojis(await resolveMentions(text, i.guild), i.channel) : text;
 }
 
 // The reply is already deferred. false means there isn't enough material and the user has been told so
@@ -246,8 +275,7 @@ async function gen(i: Interaction) {
 		prefix: i.options.getString("text") ?? undefined,
 		authorId: target?.id,
 	});
-	const text =
-		generated && i.channel ? resolveEmojis(await resolveMentions(generated, i.guild), i.channel) : generated;
+	const text = generated && (await render(i, generated));
 	if (!text) return void (await i.editReply("I have nothing to say yet."));
 	await i.editReply({ content: target ? `**${target.name}**: ${text}` : text, ...noMentions });
 }
@@ -262,6 +290,79 @@ async function meme(i: Interaction, kind: "impact" | "lobster") {
 	const buf = await makeMeme(ctx, kind, i.options.getString("words") ?? "", target?.id);
 	if (!buf) return void (await i.editReply("Not enough images or text in this chat yet."));
 	await i.editReply({ files: [new AttachmentBuilder(buf, { name: `${kind}.jpg` })] });
+}
+
+const DIALOG_LINES = [4, 7];
+
+async function dialog(i: Interaction) {
+	const ctx = await requireContext(i);
+	if (!ctx) return;
+	await i.deferReply();
+	const speakers = [styleTarget(i, "first")!, styleTarget(i, "second")!];
+	for (const target of speakers) if (!(await checkStyleTarget(i, ctx, target))) return;
+
+	const lines: string[] = [];
+	// Each line answers the previous one, so they stay more or less on topic
+	let context = i.options.getString("topic") ?? undefined;
+	const count = DIALOG_LINES[0] + Math.floor(Math.random() * (DIALOG_LINES[1] - DIALOG_LINES[0] + 1));
+	for (let n = 0; n < count; n++) {
+		const speaker = speakers[n % 2];
+		const text = await generateText(ctx, { context, authorId: speaker.id, chat: true, dialogue: true });
+		if (!text) continue;
+		lines.push(`**${speaker.name}**: ${await render(i, text)}`);
+		context = text;
+	}
+	if (!lines.length) return void (await i.editReply("They have nothing to say to each other."));
+	await i.editReply({ content: lines.join("\n"), ...noMentions });
+}
+
+const HOROSCOPE = [
+	["❤️", "Love"],
+	["💼", "Work"],
+	["💰", "Money"],
+	["🍀", "Advice"],
+];
+// Same person, same day, same stars
+const horoscopes = new Map<string, string>();
+
+async function horoscope(i: Interaction) {
+	const ctx = await requireContext(i);
+	if (!ctx) return;
+	await i.deferReply();
+	const target = styleTarget(i) ?? selfTarget(i);
+	const day = new Date().toISOString().slice(0, 10);
+	const key = `${ctx.guildId}|${ctx.scope}|${target.id}|${day}`;
+
+	let text = horoscopes.get(key);
+	if (!text) {
+		const lines = [];
+		for (const [emoji, label] of HOROSCOPE) {
+			const line = await generateText(ctx, {});
+			if (line) lines.push(`${emoji} **${label}:** ${line}`);
+		}
+		if (!lines.length) return void (await i.editReply("The stars are silent, I have nothing to say yet."));
+		text = `🔮 Horoscope for **${target.name}**, ${day}\n${lines.join("\n")}`;
+		if (horoscopes.size > 1000) horoscopes.clear();
+		horoscopes.set(key, text);
+	}
+	await i.editReply({ content: await render(i, text), ...noMentions });
+}
+
+async function quote(i: Interaction) {
+	const ctx = await requireContext(i);
+	if (!ctx) return;
+	await i.deferReply();
+	const target = styleTarget(i) ?? selfTarget(i);
+	if (!(await checkStyleTarget(i, ctx, target))) return;
+
+	const text = await generateText(ctx, { context: i.options.getString("words") ?? undefined, authorId: target.id });
+	if (!text) return void (await i.editReply("I have nothing to say yet."));
+	const avatarOf = (who: { displayAvatarURL(o: object): string }) =>
+		who.displayAvatarURL({ extension: "png", size: 512 });
+	const member = i.guild.members.cache.get(target.id);
+	const avatar = member ? avatarOf(member) : avatarOf(await client.users.fetch(target.id));
+	const buf = await genQuote(avatar, await mentionsToNames(stripEmojis(text), i.guild), target.name);
+	await i.editReply({ files: [new AttachmentBuilder(buf, { name: "quote.jpg" })] });
 }
 
 async function urlgen(i: Interaction) {
@@ -320,6 +421,12 @@ export async function handleCommand(i: Interaction) {
 		case "impact":
 		case "lobster":
 			return meme(i, i.commandName);
+		case "dialog":
+			return dialog(i);
+		case "horoscope":
+			return horoscope(i);
+		case "quote":
+			return quote(i);
 		case "urlgen":
 			return urlgen(i);
 		case "attgen":

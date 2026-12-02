@@ -125,3 +125,59 @@ export async function genLobster(imagePath: string, text: string): Promise<Buffe
 	});
 	return canvas.encode("jpeg", 85);
 }
+
+const QUOTE_WIDTH = 1200;
+const QUOTE_HEIGHT = 630;
+
+// Black card with a grayscale avatar fading out on the left and the quote on the right
+export async function genQuote(avatarUrl: string, text: string, author: string): Promise<Buffer> {
+	const canvas = createCanvas(QUOTE_WIDTH, QUOTE_HEIGHT);
+	const ctx = canvas.getContext("2d");
+	ctx.fillStyle = "#000000";
+	ctx.fillRect(0, 0, QUOTE_WIDTH, QUOTE_HEIGHT);
+
+	const res = await fetch(avatarUrl, { signal: AbortSignal.timeout(10_000) });
+	const avatar = await loadImage(Buffer.from(await res.arrayBuffer()));
+	const side = QUOTE_HEIGHT;
+	ctx.drawImage(avatar, 0, 0, side, side);
+	const pixels = ctx.getImageData(0, 0, side, side);
+	for (let p = 0; p < pixels.data.length; p += 4) {
+		const gray = pixels.data[p] * 0.3 + pixels.data[p + 1] * 0.59 + pixels.data[p + 2] * 0.11;
+		pixels.data[p] = pixels.data[p + 1] = pixels.data[p + 2] = gray;
+	}
+	ctx.putImageData(pixels, 0, 0);
+	const fade = ctx.createLinearGradient(side * 0.4, 0, side, 0);
+	fade.addColorStop(0, "rgba(0, 0, 0, 0)");
+	fade.addColorStop(1, "rgba(0, 0, 0, 1)");
+	ctx.fillStyle = fade;
+	ctx.fillRect(0, 0, side, side);
+
+	const left = side * 0.95;
+	const maxWidth = QUOTE_WIDTH - left - 60;
+	let size = 64;
+	let lines: string[];
+	for (;;) {
+		ctx.font = `${size}px "MakarovLobster"`;
+		lines = wrapLines(ctx, `"${text}"`, maxWidth);
+		if (lines.length * size * 1.2 <= QUOTE_HEIGHT * 0.65 || size <= 20) break;
+		size = Math.floor(size * 0.9);
+	}
+
+	const lineHeight = size * 1.2;
+	const signSize = Math.max(24, Math.floor(size * 0.55));
+	const blockHeight = lines.length * lineHeight + signSize * 2;
+	let y = (QUOTE_HEIGHT - blockHeight) / 2 + size;
+	ctx.textAlign = "center";
+	ctx.textBaseline = "alphabetic";
+	ctx.fillStyle = "#ffffff";
+	const center = left + maxWidth / 2;
+	for (const line of lines) {
+		ctx.fillText(line, center, y);
+		y += lineHeight;
+	}
+	ctx.font = `italic ${signSize}px sans-serif`;
+	ctx.fillStyle = "#a0a0a0";
+	ctx.fillText(`- ${author}`, center, y + signSize * 0.8);
+
+	return canvas.encode("jpeg", 90);
+}

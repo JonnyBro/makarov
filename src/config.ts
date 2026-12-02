@@ -20,6 +20,10 @@ export interface Config {
 	media_chance?: number;
 	mirror?: number;
 	dialogue?: number;
+	react_chance?: number;
+	quote_chance?: number;
+	typo_chance?: number;
+	wave_chance?: number;
 	image_quota_mb?: number;
 }
 

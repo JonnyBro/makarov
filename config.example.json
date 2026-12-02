@@ -8,5 +8,9 @@
 	"max_overlap": 0.7,
 	"media_chance": 10,
 	"mirror": 0,
+	"react_chance": 15,
+	"quote_chance": 5,
+	"typo_chance": 5,
+	"wave_chance": 70,
 	"image_quota_mb": 500
 }

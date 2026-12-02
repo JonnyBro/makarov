@@ -7,7 +7,8 @@ import { tokenize } from "./markov.js";
 import { resolveEmojis } from "./emoji.js";
 import { loggedContent, resolveMentions } from "./mentions.js";
 import { getSettings } from "./settings.js";
-import { signature } from "./text.js";
+import { correctLater, reactWithEmoji } from "./fun.js";
+import { isInsult, signature } from "./text.js";
 
 const NAME_CHANCE_MULTIPLIER = 3;
 // Someone talked to the bot this recently: it's a conversation, keep it going
@@ -22,6 +23,9 @@ const SENT_MEMORY = 200;
 const THREAD_SIZE = 6;
 // Older messages are a different conversation already
 const THREAD_MS = 10 * 60 * 1000;
+// Two people in a row sent the same short message ("+", "F", "ахах"): the bot may join in
+const WAVE_MAX_LENGTH = 20;
+const WAVE_MS = 2 * 60 * 1000;
 
 const timeoutUntil = new Map<string, number>();
 
@@ -38,6 +42,8 @@ interface Engagement {
 	recent: string[];
 	// People's messages in the channel, oldest first
 	thread: { text: string; at: number; authorId: string }[];
+	// Signature of the last wave the bot joined, so it joins each one once
+	lastWave: string | null;
 }
 
 const engagement = new Map<string, Engagement>();
@@ -63,6 +69,7 @@ function stateOf(channelId: string): Engagement {
 			lastEngagedAt: 0,
 			recent: [],
 			thread: [],
+			lastWave: null,
 		};
 		engagement.set(channelId, state);
 	}
@@ -114,6 +121,26 @@ async function answeredBotPhrase(message: Message<true>): Promise<string | null>
 	}
 	if (refId) return null;
 	return Date.now() - state.lastBotAt < CONVERSATION_MS ? state.lastBotText : null;
+}
+
+function joinsWave(channelId: string, chance: number): boolean {
+	const state = stateOf(channelId);
+	const [prev, last] = state.thread.slice(-2);
+	if (!prev || !last || prev.authorId === last.authorId || last.at - prev.at > WAVE_MS) return false;
+	const sig = signature(last.text);
+	if (!sig || sig.length > WAVE_MAX_LENGTH || sig !== signature(prev.text) || sig === state.lastWave) return false;
+	state.lastWave = sig;
+	return Math.random() * 100 < chance;
+}
+
+// A phrase in the style of someone from the chat, signed with their name
+async function fakeQuote(ctx: ChannelContext, context: string, people: string[]): Promise<string | null> {
+	for (const id of [...people].sort(() => Math.random() - 0.5).slice(0, 3)) {
+		if (!(await hasEnoughFrom(ctx, id))) continue;
+		const text = await generateText(ctx, { context, authorId: id, chat: true });
+		if (text) return `"${text}" (c) <@${id}>`;
+	}
+	return null;
 }
 
 function avoidSet(channelId: string) {
@@ -181,15 +208,24 @@ export async function autoReply(message: Message<true>, ctx: ChannelContext) {
 	// The corpus is incomplete while log_history runs, so stay quiet
 	if (historyRunning.has(ctx.guildId)) return;
 	const settings = getSettings(ctx.guildId);
+	if (joinsWave(ctx.channelId, settings.waveChance)) {
+		timeoutUntil.set(ctx.guildId, Date.now() + settings.timeout * 1000);
+		return send(message, ctx, { content: message.content, ...quiet }, false);
+	}
 	if ((timeoutUntil.get(ctx.guildId) ?? 0) > Date.now()) return;
 	let chance = settings.chance * chanceMultiplier(ctx.channelId);
 	if (mentionsBotName(message)) chance *= NAME_CHANCE_MULTIPLIER;
 	if (Math.random() * 100 >= chance) return;
 	timeoutUntil.set(ctx.guildId, Date.now() + settings.timeout * 1000);
 
+	if (Math.random() * 100 < settings.reactChance) return reactWithEmoji(message);
 	if (Math.random() * 100 < settings.mediaChance) {
 		const media = await randomMedia(ctx);
 		if (media) return send(message, ctx, media, false);
+	}
+	if (Math.random() * 100 < settings.quoteChance) {
+		const quote = await fakeQuote(ctx, message.cleanContent, people);
+		if (quote) return send(message, ctx, { content: quote, ...quiet }, false);
 	}
 
 	const text = await generateText(ctx, {
@@ -202,7 +238,16 @@ export async function autoReply(message: Message<true>, ctx: ChannelContext) {
 		dialogue: true,
 		avoid: avoidSet(ctx.channelId),
 	});
-	if (text) await send(message, ctx, { content: text, ...quiet }, false);
+	if (!text) return;
+	await send(message, ctx, { content: text, ...quiet }, false);
+	if (Math.random() * 100 < settings.typoChance) correctLater(message.channel, ctx, text);
+}
+
+// "No, you": half the time the insult goes back as is, otherwise the answer is made of the person's own words
+async function noYou(message: Message<true>, ctx: ChannelContext, context: string) {
+	const own = Math.random() < 0.5 && (await hasEnoughFrom(ctx, message.author.id));
+	const text = own ? await generateText(ctx, { context, authorId: message.author.id, chat: true }) : null;
+	await send(message, ctx, { content: text ?? context, ...quiet }, true);
 }
 
 export async function directReply(message: Message<true>, ctx: ChannelContext, context: string) {
@@ -211,6 +256,7 @@ export async function directReply(message: Message<true>, ctx: ChannelContext, c
 	const botPhrase = await answeredBotPhrase(message);
 	// Its own phrase goes first, so the bot keeps the topic it brought up
 	if (botPhrase) thread.unshift(botPhrase);
+	if (isInsult(context)) return noYou(message, ctx, context);
 	if (!tokenize(context).length && Math.random() * 100 < getSettings(ctx.guildId).mediaChance) {
 		const media = await randomMedia(ctx);
 		if (media) return send(message, ctx, media, true);

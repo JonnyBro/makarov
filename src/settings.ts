@@ -9,6 +9,10 @@ export interface GuildSettings {
 	mediaChance: number;
 	mirror: number;
 	dialogue: number;
+	reactChance: number;
+	quoteChance: number;
+	typoChance: number;
+	waveChance: number;
 }
 
 export type SettingKey = keyof GuildSettings;
@@ -21,6 +25,10 @@ export const SETTINGS: Record<SettingKey, { min: number; max: number; descriptio
 	mediaChance: { min: 0, max: 100, description: "% of random replies that are links or files instead of text" },
 	mirror: { min: 0, max: 100, description: "% of replies made only from the messages of the person I'm answering" },
 	dialogue: { min: 0, max: 100, description: "% of replies built from what people answered to similar messages" },
+	reactChance: { min: 0, max: 100, description: "% of random replies that are an emoji reaction instead" },
+	quoteChance: { min: 0, max: 100, description: "% of random replies that are a fake quote of someone" },
+	typoChance: { min: 0, max: 100, description: "% of random replies followed by a *word typo fix" },
+	waveChance: { min: 0, max: 100, description: "% chance to repeat after two people who sent the same thing" },
 };
 
 let defaults: GuildSettings;
@@ -35,6 +43,10 @@ export function initSettings(cfg: Config) {
 		mediaChance: cfg.media_chance ?? 10,
 		mirror: cfg.mirror ?? 0,
 		dialogue: cfg.dialogue ?? 60,
+		reactChance: cfg.react_chance ?? 15,
+		quoteChance: cfg.quote_chance ?? 5,
+		typoChance: cfg.typo_chance ?? 5,
+		waveChance: cfg.wave_chance ?? 70,
 	};
 }
 

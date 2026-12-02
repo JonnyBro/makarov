@@ -125,6 +125,13 @@ const q = {
 	rowsSince: db.prepare<[string, string, number], CorpusRow>(
 		`SELECT ${ROW_COLUMNS} FROM messages WHERE guild_id = ? AND scope = ? AND id > ? ORDER BY id`,
 	),
+	countEmoji: db.prepare(
+		`INSERT INTO reaction_stats (guild_id, emoji, count) VALUES (?, ?, 1)
+		ON CONFLICT (guild_id, emoji) DO UPDATE SET count = count + 1`,
+	),
+	topEmojis: db.prepare<[string, number], { emoji: string; count: number }>(
+		"SELECT emoji, count FROM reaction_stats WHERE guild_id = ? ORDER BY count DESC LIMIT ?",
+	),
 	addReactions: db.prepare("UPDATE messages SET reactions = MAX(0, reactions + ?) WHERE message_id = ?"),
 	randomLinks: db
 		.prepare<[string, string, number, number], string>(
@@ -242,6 +249,15 @@ export function rowsSince(guildId: string, scope: string, afterId: number, autho
 
 export function addReactions(messageId: string, delta: number) {
 	q.addReactions.run(delta, messageId);
+}
+
+// emoji is a custom emoji id or a unicode emoji
+export function countEmoji(guildId: string, emoji: string) {
+	q.countEmoji.run(guildId, emoji);
+}
+
+export function topEmojis(guildId: string, limit: number) {
+	return q.topEmojis.all(guildId, limit);
 }
 
 export function randomLinks(guildId: string, scope: string, allowNsfw: boolean, limit: number): string[] {

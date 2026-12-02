@@ -12,6 +12,9 @@ Discord bot in TypeScript (discord.js) that generates gibberish with markov chai
 - Talks less when ignored and more right after someone talks to it. It doesn't repeat its last 20 phrases.
 - With `mirror` it answers people with their own words (needs 20+ of their sentences).
 - Uses custom emojis from the server and mentions people without pinging them.
+- Sometimes reacts with the emoji people on the server use most instead of replying (`reactChance`), posts a fake quote like `"..." (c) @someone` in that person's style (`quoteChance`), or "fixes a typo" right after speaking with `*some word` (`typoChance`).
+- Joins in when two people in a row send the same short thing like "+", "F" or "ахах" (`waveChance`).
+- If you insult it (slang included), it answers with your insult or with your own words.
 
 Phrases are built from two words of context, sometimes one (`coherence`). Words match regardless of case and punctuation, topics match by stem in Russian and Ukrainian ("кота", "котами", "котів"). Phrases that copy too much of one message (`maxOverlap`) or look cut off are dropped. Messages with 2+ reactions or replies count twice, so the bot talks more like the funny ones. Its own phrases that people reacted to or answered join the corpus too.
 
@@ -25,6 +28,9 @@ Edited and deleted messages are updated in the database. Images are downscaled a
 | `/log_history [where]` | Log old messages of this channel or `all` logged channels (admin). Safe to rerun, it continues where it stopped |
 | `/gen [text] [user]` | Generate text, continue yours, or talk like `user` |
 | `/impact`, `/lobster` `[words] [user]` | Meme from a random image of this chat |
+| `/dialog first second [topic]` | A little scene between two people, each talking in their own style |
+| `/horoscope [user]` | Today's horoscope written by the chat, the same all day |
+| `/quote [user] [words]` | A great quote of a person as a black-and-white picture |
 | `/urlgen`, `/attgen` | Random link or file from this chat |
 | `/forget [user]` | Delete what the bot logged from you (admins can pick a user) |
 | `/settings`, `/set setting value` | Show or change server settings (`/set` is admin only) |

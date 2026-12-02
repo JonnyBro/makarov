@@ -11,6 +11,7 @@ const DANGLING = /[,:;—–-]$/;
 // Each older message of the thread counts this much less than the next one
 const THREAD_DECAY = 0.6;
 const MAX_THREAD_KEYWORDS = 2;
+const EDGE = /^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu;
 
 export { normalize, tokenize } from "./text.js";
 
@@ -348,6 +349,16 @@ export class Corpus {
 		corpus.sentences = state.sentences;
 		corpus.tokens = state.tokens;
 		return corpus;
+	}
+
+	// A random word that could carry a topic, as it was written
+	randomWord(): string | null {
+		for (let i = 0; i < 30 && this.keys.length; i++) {
+			const pos = randInt(this.keys.length);
+			const key = this.keyStr[this.keys.data[pos]];
+			if (key.length >= 3 && isTopicWord(key)) return this.surfStr[this.surfs.data[pos]].replace(EDGE, "");
+		}
+		return null;
 	}
 
 	frequency(key: string): number {

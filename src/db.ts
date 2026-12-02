@@ -146,6 +146,13 @@ const upgrades: (() => void)[] = [
 	() => db.exec("ALTER TABLE messages ADD COLUMN reactions INTEGER NOT NULL DEFAULT 0"),
 	// Ukrainian stemming and apostrophes
 	reindexStems,
+	() =>
+		db.exec(`CREATE TABLE IF NOT EXISTS reaction_stats (
+			guild_id TEXT NOT NULL,
+			emoji    TEXT NOT NULL,
+			count    INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (guild_id, emoji)
+		)`),
 ];
 
 const version = db.pragma("user_version", { simple: true }) as number;

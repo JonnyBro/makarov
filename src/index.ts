@@ -7,7 +7,7 @@ import { contextFor } from "./context.js";
 import { logError, logInfo } from "./logger.js";
 import { invalidateCorpus, warmUp } from "./markov.js";
 import { loggedContent } from "./mentions.js";
-import { addReactions, choice, deleteMessages, topScopes, updateMessageContent } from "./storage.js";
+import { addReactions, choice, countEmoji, deleteMessages, topScopes, updateMessageContent } from "./storage.js";
 
 const DEFAULT_STATUSES = ["Remember, no GenAI.", "Last I **can** read messages", "T YESSS IT IT IT T YESSS", "/help"];
 
@@ -87,6 +87,8 @@ client.on("messageReactionAdd", (reaction, user) => {
 	try {
 		addReactions(reaction.message.id, 1);
 		rememberHit(reaction.message.id);
+		const emoji = reaction.emoji.id ?? reaction.emoji.name;
+		if (reaction.message.guildId && emoji) countEmoji(reaction.message.guildId, emoji);
 	} catch (e) {
 		logError("error in messageReactionAdd", e);
 	}
