@@ -25,6 +25,8 @@ const timeoutUntil = new Map<string, number>();
 
 interface Engagement {
 	lastBotMessage: string | null;
+	// Before emoji and mention resolution; null if it was a link or a file
+	lastBotText: string | null;
 	lastBotAt: number;
 	// Someone answered, pinged or reacted after the bot's last message
 	answered: boolean;
@@ -43,6 +45,7 @@ function stateOf(channelId: string): Engagement {
 	if (!state) {
 		state = {
 			lastBotMessage: null,
+			lastBotText: null,
 			lastBotAt: 0,
 			answered: false,
 			ignoredStreak: 0,
@@ -89,6 +92,19 @@ function takeThread(channelId: string, text: string): string[] {
 	return thread;
 }
 
+// The bot's phrase this message answers: the one it replies to, or the bot's last phrase if it was just said
+async function answeredBotPhrase(message: Message<true>): Promise<string | null> {
+	const state = stateOf(message.channelId);
+	const refId = message.reference?.messageId;
+	if (refId && message.mentions.repliedUser?.id === client.user!.id) {
+		if (refId === state.lastBotMessage) return state.lastBotText;
+		const ref = await message.fetchReference().catch(() => null);
+		return ref?.cleanContent ?? null;
+	}
+	if (refId) return null;
+	return Date.now() - state.lastBotAt < CONVERSATION_MS ? state.lastBotText : null;
+}
+
 function avoidSet(channelId: string) {
 	return new Set(stateOf(channelId).recent);
 }
@@ -113,6 +129,7 @@ async function send(message: Message<true>, payload: Payload, asReply: boolean) 
 	const state = stateOf(message.channelId);
 	if (state.lastBotMessage && !state.answered) state.ignoredStreak++;
 	state.lastBotMessage = sent.id;
+	state.lastBotText = original ?? null;
 	state.lastBotAt = Date.now();
 	state.answered = false;
 	// The generator compares its own phrases, so the text before emoji resolution is remembered
@@ -174,6 +191,9 @@ export async function autoReply(message: Message<true>, ctx: ChannelContext) {
 export async function directReply(message: Message<true>, ctx: ChannelContext, context: string) {
 	noteEngagement(ctx.channelId);
 	const thread = takeThread(ctx.channelId, context);
+	const botPhrase = await answeredBotPhrase(message);
+	// Its own phrase goes first, so the bot keeps the topic it brought up
+	if (botPhrase) thread.unshift(botPhrase);
 	if (!tokenize(context).length && Math.random() * 100 < getSettings(ctx.guildId).mediaChance) {
 		const media = await randomMedia(ctx);
 		if (media) return send(message, media, true);

@@ -5,7 +5,7 @@ Discord bot in TypeScript (discord.js) that generates gibberish with markov chai
 ## How it talks
 
 - Replies to random messages with a `chance`% chance, at most once per `timeout` seconds. If you say its name, the chance triples. Sometimes it posts a random link or file from the chat instead (`mediaChance`).
-- Always answers when pinged or replied to, using the rarest words of your message as the topic. If your message has few of them ("ахах", "да"), it takes the topic from the last few messages of the channel.
+- Always answers when pinged or replied to, using the rarest words of your message as the topic. If your message has few of them ("ахах", "да"), it takes the topic from its own phrase you answered, then from the last few messages of the channel.
 - Remembers what people answered to what, so "кто в доту?" can get "го через час". `dialogue` sets how often it answers this way.
 - Talks less when ignored and more right after someone talks to it. It doesn't repeat its last 20 phrases.
 - With `mirror` it answers people with their own words (needs 20+ of their sentences).
