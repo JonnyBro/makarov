@@ -17,6 +17,9 @@ const MIN_IGNORED_MULTIPLIER = 0.1;
 // Being ignored is forgotten after this long, so a quiet chat doesn't silence the bot forever
 const IGNORE_FORGET_MS = 60 * 60 * 1000;
 const RECENT_PHRASES = 20;
+const THREAD_SIZE = 6;
+// Older messages are a different conversation already
+const THREAD_MS = 10 * 60 * 1000;
 
 const timeoutUntil = new Map<string, number>();
 
@@ -29,6 +32,8 @@ interface Engagement {
 	ignoredStreak: number;
 	lastEngagedAt: number;
 	recent: string[];
+	// People's messages in the channel, oldest first
+	thread: { text: string; at: number }[];
 }
 
 const engagement = new Map<string, Engagement>();
@@ -36,7 +41,15 @@ const engagement = new Map<string, Engagement>();
 function stateOf(channelId: string): Engagement {
 	let state = engagement.get(channelId);
 	if (!state) {
-		state = { lastBotMessage: null, lastBotAt: 0, answered: false, ignoredStreak: 0, lastEngagedAt: 0, recent: [] };
+		state = {
+			lastBotMessage: null,
+			lastBotAt: 0,
+			answered: false,
+			ignoredStreak: 0,
+			lastEngagedAt: 0,
+			recent: [],
+			thread: [],
+		};
 		engagement.set(channelId, state);
 	}
 	return state;
@@ -61,6 +74,19 @@ function chanceMultiplier(channelId: string) {
 	let multiplier = Math.max(MIN_IGNORED_MULTIPLIER, 0.5 ** Math.max(0, state.ignoredStreak - 1));
 	if (Date.now() - state.lastEngagedAt < CONVERSATION_MS) multiplier *= CONVERSATION_MULTIPLIER;
 	return multiplier;
+}
+
+// Earlier messages of the conversation, newest first. The current one is added after reading.
+function takeThread(channelId: string, text: string): string[] {
+	const state = stateOf(channelId);
+	const now = Date.now();
+	const thread = state.thread
+		.filter(m => now - m.at < THREAD_MS)
+		.map(m => m.text)
+		.reverse();
+	if (text.trim()) state.thread.push({ text, at: now });
+	if (state.thread.length > THREAD_SIZE) state.thread.shift();
+	return thread;
 }
 
 function avoidSet(channelId: string) {
@@ -119,6 +145,7 @@ async function mirrorTarget(message: Message<true>, ctx: ChannelContext): Promis
 }
 
 export async function autoReply(message: Message<true>, ctx: ChannelContext) {
+	const thread = takeThread(ctx.channelId, message.cleanContent);
 	// The corpus is incomplete while log_history runs, so stay quiet
 	if (historyRunning.has(ctx.guildId)) return;
 	const settings = getSettings(ctx.guildId);
@@ -135,6 +162,7 @@ export async function autoReply(message: Message<true>, ctx: ChannelContext) {
 
 	const text = await generateText(ctx, {
 		context: message.cleanContent,
+		thread,
 		allowSecondSentence: true,
 		authorId: await mirrorTarget(message, ctx),
 		dialogue: true,
@@ -145,12 +173,14 @@ export async function autoReply(message: Message<true>, ctx: ChannelContext) {
 
 export async function directReply(message: Message<true>, ctx: ChannelContext, context: string) {
 	noteEngagement(ctx.channelId);
+	const thread = takeThread(ctx.channelId, context);
 	if (!tokenize(context).length && Math.random() * 100 < getSettings(ctx.guildId).mediaChance) {
 		const media = await randomMedia(ctx);
 		if (media) return send(message, media, true);
 	}
 	const text = await generateText(ctx, {
 		context,
+		thread,
 		allowSecondSentence: true,
 		authorId: await mirrorTarget(message, ctx),
 		dialogue: true,

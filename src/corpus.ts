@@ -8,6 +8,9 @@ const PAIR = 2 ** 26;
 const MAX_TOKENS = 50;
 const URL_ONLY = /^https?:\/\/\S+$/;
 const DANGLING = /[,:;—–-]$/;
+// Each older message of the thread counts this much less than the next one
+const THREAD_DECAY = 0.6;
+const MAX_THREAD_KEYWORDS = 2;
 
 export { normalize, tokenize } from "./text.js";
 
@@ -348,8 +351,8 @@ export class Corpus {
 		return id === undefined ? 0 : this.freq[id];
 	}
 
-	// Keywords of a message as stems: its rarest words (counting all word forms) seen in the corpus at least twice
-	pickKeywords(text: string, max = 3): string[] {
+	// Rarest words of a text (counting all word forms) seen in the corpus at least twice, as stem ids
+	private rareStems(text: string, max: number): number[] {
 		const stopFreq = Math.max(this.tokens * 0.003, 5);
 		this.stemIds ??= new Map(this.stemStr.map((s, i) => [s, i]));
 		const sids = new Set<number>();
@@ -364,7 +367,28 @@ export class Corpus {
 			.filter(({ f }) => f >= 2 && f <= stopFreq)
 			.sort((a, b) => a.f - b.f)
 			.slice(0, max)
-			.map(({ sid }) => this.stemStr[sid]);
+			.map(({ sid }) => sid);
+	}
+
+	// Keywords of a message as stems. If it has few, the rest come from the thread (newest first):
+	// words repeated across messages and words from fresher messages win.
+	pickKeywords(text: string, thread: string[] = [], max = 3): string[] {
+		const picked = this.rareStems(text, max);
+		const room = Math.min(max - picked.length, MAX_THREAD_KEYWORDS);
+		if (room > 0) {
+			const weight = new Map<number, number>();
+			thread.forEach((message, age) => {
+				for (const sid of this.rareStems(message, max))
+					if (!picked.includes(sid)) weight.set(sid, (weight.get(sid) ?? 0) + THREAD_DECAY ** age);
+			});
+			picked.push(
+				...[...weight]
+					.sort((a, b) => b[1] - a[1])
+					.slice(0, room)
+					.map(([sid]) => sid),
+			);
+		}
+		return picked.map(sid => this.stemStr[sid]);
 	}
 
 	// Word forms of the given stems that occur in the corpus, one group per stem
@@ -484,6 +508,7 @@ export class Corpus {
 		let copyFallback: Token[] | null = null;
 		let repeatFallback: Token[] | null = null;
 		let copies = 0;
+
 		// If everything was a copy at high coherence, the second pass "jumps" between messages more often
 		for (const c of [coherence, Math.min(coherence, 0.4)]) {
 			const pool: { tokens: Token[]; score: number }[] = [];
@@ -505,6 +530,7 @@ export class Corpus {
 				if (Math.random() < 1 / ++copies) copyFallback = tokens;
 			}
 		}
+
 		// A small corpus (new channel) has nothing to mix, so repeating a message is better than staying silent
 		const best = fallback ?? copyFallback ?? repeatFallback;
 		return best ? this.render(prefix, best) : null;

@@ -23,6 +23,8 @@ const GONE_CODES = new Set([10003, 10008]);
 export interface TextRequest {
 	// Text the bot is replying to: keywords are taken from it
 	context?: string;
+	// Earlier messages of the channel, newest first, for keywords when the context has few
+	thread?: string[];
 	// Beginning of the phrase to continue
 	prefix?: string;
 	allowSecondSentence?: boolean;
@@ -61,7 +63,7 @@ export async function generateText(ctx: ChannelContext, req: TextRequest = {}): 
 		const opts: GenerateOptions = {
 			coherence: settings.coherence,
 			maxOverlap: settings.maxOverlap,
-			seeds: req.context ? corpus.pickKeywords(req.context) : undefined,
+			seeds: req.context ? corpus.pickKeywords(req.context, req.thread) : undefined,
 			avoid: req.avoid,
 		};
 		const first = corpus.generate({ ...opts, prefix: req.prefix });
