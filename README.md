@@ -29,7 +29,6 @@ Edited and deleted messages are updated in the database. Images are downscaled a
 | `/gen [text] [user]` | Generate text, continue yours, or talk like `user` |
 | `/impact`, `/lobster` `[words] [user]` | Meme from a random image of this chat |
 | `/dialog first second [topic]` | A little scene between two people, each talking in their own style |
-| `/horoscope [user]` | Today's horoscope written by the chat, the same all day |
 | `/quote [user] [words]` | A great quote of a person as a black-and-white picture |
 | `/urlgen`, `/attgen` | Random link or file from this chat |
 | `/forget [user]` | Delete what the bot logged from you (admins can pick a user) |

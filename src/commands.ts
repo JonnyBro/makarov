@@ -34,7 +34,7 @@ const HELP = [
 	"`/gen [text] [user]` - generate text, continuing yours if given, or in the style of `user`",
 	"`/impact [words] [user]`, `/lobster [words] [user]` - meme from a random image of this chat",
 	"`/dialog first second [topic]` - a little scene between two people",
-	"`/horoscope [user]` - today's horoscope, `/quote [user] [words]` - a great quote as a picture",
+	"`/quote [user] [words]` - a great quote of a person as a picture",
 	"`/urlgen`, `/attgen` - random link or file from this chat",
 	"`/forget [user]` - delete everything I logged from you (admins can pick a user)",
 	"`/settings` - this server's settings",
@@ -99,11 +99,6 @@ export const commandData = [
 		.addUserOption(o => o.setName("first").setDescription("Who starts").setRequired(true))
 		.addUserOption(o => o.setName("second").setDescription("Who answers").setRequired(true))
 		.addStringOption(o => o.setName("topic").setDescription("What they talk about"))
-		.setContexts(guildOnly),
-	new SlashCommandBuilder()
-		.setName("horoscope")
-		.setDescription("Today's horoscope, written by this chat")
-		.addUserOption(o => o.setName("user").setDescription("For whom (you by default)"))
 		.setContexts(guildOnly),
 	new SlashCommandBuilder()
 		.setName("quote")
@@ -316,38 +311,6 @@ async function dialog(i: Interaction) {
 	await i.editReply({ content: lines.join("\n"), ...noMentions });
 }
 
-const HOROSCOPE = [
-	["❤️", "Love"],
-	["💼", "Work"],
-	["💰", "Money"],
-	["🍀", "Advice"],
-];
-// Same person, same day, same stars
-const horoscopes = new Map<string, string>();
-
-async function horoscope(i: Interaction) {
-	const ctx = await requireContext(i);
-	if (!ctx) return;
-	await i.deferReply();
-	const target = styleTarget(i) ?? selfTarget(i);
-	const day = new Date().toISOString().slice(0, 10);
-	const key = `${ctx.guildId}|${ctx.scope}|${target.id}|${day}`;
-
-	let text = horoscopes.get(key);
-	if (!text) {
-		const lines = [];
-		for (const [emoji, label] of HOROSCOPE) {
-			const line = await generateText(ctx, {});
-			if (line) lines.push(`${emoji} **${label}:** ${line}`);
-		}
-		if (!lines.length) return void (await i.editReply("The stars are silent, I have nothing to say yet."));
-		text = `🔮 Horoscope for **${target.name}**, ${day}\n${lines.join("\n")}`;
-		if (horoscopes.size > 1000) horoscopes.clear();
-		horoscopes.set(key, text);
-	}
-	await i.editReply({ content: await render(i, text), ...noMentions });
-}
-
 async function quote(i: Interaction) {
 	const ctx = await requireContext(i);
 	if (!ctx) return;
@@ -423,8 +386,6 @@ export async function handleCommand(i: Interaction) {
 			return meme(i, i.commandName);
 		case "dialog":
 			return dialog(i);
-		case "horoscope":
-			return horoscope(i);
 		case "quote":
 			return quote(i);
 		case "urlgen":
