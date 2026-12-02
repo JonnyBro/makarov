@@ -1,9 +1,12 @@
 const EDGE_PUNCT = /^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu;
 const WORD = /^[\p{L}\p{N}]+$/u;
-const CYRILLIC = /[а-я]/;
+const CYRILLIC = /[а-яіїєґ]/;
+const UKRAINIAN = /[іїєґ]/;
+// "м'ясо", "м’ясо" and "мʼясо" are the same word
+const INNER_APOSTROPHE = /(?<=\p{L})['’ʼ`](?=\p{L})/gu;
 
 export function normalize(token: string): string {
-	const lower = token.toLowerCase().replaceAll("ё", "е");
+	const lower = token.toLowerCase().replaceAll("ё", "е").replace(INNER_APOSTROPHE, "");
 	return lower.replace(EDGE_PUNCT, "") || lower;
 }
 
@@ -18,6 +21,8 @@ export const FUNCTION_WORDS = new Set(
 		"и а но или либо да же ли ни не бы в во на с со к ко по о об обо от до из у за над под при про для без " +
 		"через между перед около вокруг что чтобы как если когда где куда откуда который которая которые " +
 		"чем потому поэтому зато тоже также то ну вот это этот эта эти так ещё еще уже типа " +
+		"і й та але або чи ані ж б ні з із зі під що як коли де від од про біля між навколо щоб якщо куди звідки " +
+		"який яка яке які котрий ніж бо тому тож також теж от ось це цей ця ці ще вже типу аби адже хоча " +
 		"the a an and or but to of in on at for with from by as that if than so"
 	).split(" "),
 );
@@ -26,7 +31,9 @@ export const FUNCTION_WORDS = new Set(
 const PRONOUNS = new Set(
 	(
 		"я ты он она оно мы вы они мне меня мной тебя тебе тобой его ему им ее её ей их нас нам вас вам " +
-		"там тут здесь все всё весь вся свой своя мой моя твой i you he she it we they me my your"
+		"там тут здесь все всё весь вся свой своя мой моя твой " +
+		"ти він вона воно ми ви вони мені мною тобі тобою йому їм її їй їх всі свій мій твій наш ваш нього неї них " +
+		"i you he she it we they me my your"
 	).split(" "),
 );
 
@@ -70,9 +77,37 @@ function stemRussian(word: string): string {
 	return head + rv;
 }
 
-// Takes a normalized word; only Cyrillic words are stemmed
+// Light suffix stripper for Ukrainian: drops a reflexive ending, then the longest inflection that leaves
+// at least the part up to the first vowel minus one letter. Cruder than Snowball, enough to group word forms.
+const UK_HEAD = /^.*?[аеиоуюяіїє]/;
+const UK_REFLEXIVE = /(ся|сь)$/;
+const UK_ENDINGS = (
+	"ати яти ити іти ути ть ти ила ило или ив ала ало али ав ула ули ув іла іли ла ло ли " +
+	"еш єш емо ємо ете єте уть ють иш їш ить ять имо їмо ите їте ать йте іть " +
+	"ою ею єю ам ям ами ями ах ях ів їв ей ові еві єві ом ем єм ого ому ій ий ої ім им их іх ими іми ую юю ая яя ее " +
+	"а я о е є и і ї у ю ь"
+)
+	.split(" ")
+	.sort((a, b) => b.length - a.length);
+
+function stemUkrainian(word: string): string {
+	const head = UK_HEAD.exec(word)?.[0];
+	if (!head) return word;
+	const minLength = Math.max(2, head.length - 1);
+	let rest = word.length - (UK_REFLEXIVE.test(word) ? 2 : 0) >= minLength + 1 ? word.replace(UK_REFLEXIVE, "") : word;
+	const ending = UK_ENDINGS.find(e => rest.endsWith(e) && rest.length - e.length >= minLength);
+	if (ending) rest = rest.slice(0, -ending.length);
+	return rest.replace(/ь$/, "");
+}
+
+// Endings Russian doesn't have: infinitives in -ти, 2nd person without ь, -ся after a vowel or "в"
+const UKRAINIAN_ENDING = /(?:[аиуя]ти(?:ся|сь)?|[еи]ш(?:ся)?|[аеиоуюяв]ся)$/;
+
+// Takes a normalized word; only Cyrillic words are stemmed. Words with і, ї, є, ґ or Ukrainian endings
+// go to the Ukrainian stemmer, the rest to the Russian one, which handles shared forms like "кота" the same way.
 export function stem(word: string): string {
-	return CYRILLIC.test(word) && WORD.test(word) ? stemRussian(word) : word;
+	if (!CYRILLIC.test(word) || !WORD.test(word)) return word;
+	return UKRAINIAN.test(word) || UKRAINIAN_ENDING.test(word) ? stemUkrainian(word) : stemRussian(word);
 }
 
 // A normalized word that can carry the topic of a message
@@ -96,11 +131,12 @@ export function signature(text: string) {
 }
 
 const words = (list: string) => new Set(list.split(" "));
-const WHO = words("кто кого кому кем ком who");
-const WHEN = words("когда when");
+const WHO = words("кто кого кому кем ком хто ким кім who");
+const WHEN = words("когда коли when");
 // Any of these makes it an open question, not a yes/no one
 const OTHER_QUESTION = words(
 	"что чего чем чему зачем почему где куда откуда как какой какая какое какие сколько чей чья чьё чье " +
+		"що чого чому навіщо де куди звідки як який яка яке які скільки чий чия чиє чиї " +
 		"what why where how which whose",
 );
 
@@ -116,9 +152,14 @@ export function questionKind(text: string): QuestionKind | null {
 
 const TIME_WORDS = (
 	"завтра сегодня послезавтра вечером утром ночью днем потом позже скоро никогда щас сейчас " +
-	"неделю месяц год выходных понедельник пятницу часов минут"
+	"неделю месяц год выходных понедельник пятницу часов минут " +
+	"сьогодні ввечері вранці вночі вдень потім пізніше ніколи зараз тиждень місяць рік вихідних понеділок " +
+	"п'ятницю годин хвилин"
 ).split(" ");
-const ANSWER_WORDS = "да нет неа ага хз конечно наверное возможно естественно разумеется канеш ясен".split(" ");
+const ANSWER_WORDS = (
+	"да нет неа ага хз конечно наверное возможно естественно разумеется канеш ясен " +
+	"так ні звісно мабуть можливо авжеж напевно"
+).split(" ");
 
 // Stems to build an answer around, for questions that have a typical kind of answer
 export function answerStems(kind: "when" | "yesno"): string[] {

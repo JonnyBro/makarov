@@ -98,6 +98,21 @@ CREATE TABLE IF NOT EXISTS history_progress (
 // A message sent by someone else within this time after the previous one counts as a reply to it
 export const REPLY_WINDOW_MS = 2 * 60 * 1000;
 
+// Needed whenever stemming changes
+function reindexStems() {
+	db.exec("DELETE FROM messages_fts");
+	// better-sqlite3 can't write while a SELECT iterator is open, so rows are read in pages
+	const page = db.prepare<[number], { id: number; content: string }>(
+		"SELECT id, content FROM messages WHERE id > ? ORDER BY id LIMIT 5000",
+	);
+	const insert = db.prepare("INSERT INTO messages_fts (rowid, stems) VALUES (?, ?)");
+	for (let rows = page.all(0); rows.length; rows = page.all(rows[rows.length - 1].id))
+		for (const row of rows) {
+			const stems = searchStems(row.content).join(" ");
+			if (stems) insert.run(row.id, stems);
+		}
+}
+
 // Schema upgrades for databases created by older versions, tracked with PRAGMA user_version
 const upgrades: (() => void)[] = [
 	() => {
@@ -124,20 +139,13 @@ const upgrades: (() => void)[] = [
 				AND o.prev_author IS NOT messages.author_id AND messages.created_at - o.prev_at <= ?`,
 		).run(REPLY_WINDOW_MS);
 
-		// better-sqlite3 can't write while a SELECT iterator is open, so rows are read in pages
-		const page = db.prepare<[number], { id: number; content: string }>(
-			"SELECT id, content FROM messages WHERE id > ? ORDER BY id LIMIT 5000",
-		);
-		const insert = db.prepare("INSERT INTO messages_fts (rowid, stems) VALUES (?, ?)");
-		for (let rows = page.all(0); rows.length; rows = page.all(rows[rows.length - 1].id))
-			for (const row of rows) {
-				const stems = searchStems(row.content).join(" ");
-				if (stems) insert.run(row.id, stems);
-			}
+		reindexStems();
 	},
 	// Bookkeeping table of the removed import from the Python version's text logs
 	() => db.exec("DROP TABLE IF EXISTS migrations"),
 	() => db.exec("ALTER TABLE messages ADD COLUMN reactions INTEGER NOT NULL DEFAULT 0"),
+	// Ukrainian stemming and apostrophes
+	reindexStems,
 ];
 
 const version = db.pragma("user_version", { simple: true }) as number;

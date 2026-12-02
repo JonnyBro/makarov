@@ -13,7 +13,7 @@ Discord bot in TypeScript (discord.js) that generates gibberish with markov chai
 - With `mirror` it answers people with their own words (needs 20+ of their sentences).
 - Uses custom emojis from the server and mentions people without pinging them.
 
-Phrases are built from two words of context, sometimes one (`coherence`). Words match regardless of case and punctuation, topics match by stem ("кот", "кота", "котами"). Phrases that copy too much of one message (`maxOverlap`) or look cut off are dropped. Messages with 2+ reactions or replies count twice, so the bot talks more like the funny ones. Its own phrases that people reacted to or answered join the corpus too.
+Phrases are built from two words of context, sometimes one (`coherence`). Words match regardless of case and punctuation, topics match by stem in Russian and Ukrainian ("кота", "котами", "котів"). Phrases that copy too much of one message (`maxOverlap`) or look cut off are dropped. Messages with 2+ reactions or replies count twice, so the bot talks more like the funny ones. Its own phrases that people reacted to or answered join the corpus too.
 
 Edited and deleted messages are updated in the database. Images are downscaled and kept in `data/images/` with a quota per server (`image_quota_mb`, 500 MB by default). Other files aren't downloaded. Nothing from NSFW channels is posted in regular ones.
 
