@@ -3,6 +3,7 @@ import { client } from "./client.js";
 import type { ChannelContext } from "./context.js";
 import { imagePath } from "./db.js";
 import { stripEmojis } from "./emoji.js";
+import { mentionsToNames } from "./mentions.js";
 import { genImpact, genLobster } from "./images.js";
 import { logError } from "./logger.js";
 import { Corpus, getCorpus, type GenerateOptions } from "./markov.js";
@@ -135,7 +136,11 @@ export async function makeMeme(
 ): Promise<Buffer | null> {
 	const image = randomImage(ctx);
 	if (!image) return null;
-	const caption = async () => stripEmojis((await generateText(ctx, { context, authorId })) ?? "") || null;
+	const guild = client.guilds.cache.get(ctx.guildId);
+	const caption = async () => {
+		const text = stripEmojis((await generateText(ctx, { context, authorId })) ?? "");
+		return (guild ? await mentionsToNames(text, guild) : text) || null;
+	};
 
 	if (kind === "lobster") {
 		const text = await caption();

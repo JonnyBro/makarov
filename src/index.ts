@@ -6,6 +6,7 @@ import { commandData, handleCommand } from "./commands.js";
 import { contextFor } from "./context.js";
 import { logError, logInfo } from "./logger.js";
 import { invalidateCorpus, warmUp } from "./markov.js";
+import { loggedContent } from "./mentions.js";
 import { choice, deleteMessages, topScopes, updateMessageContent } from "./storage.js";
 
 const DEFAULT_STATUSES = ["Remember, no GenAI.", "Last I **can** read messages", "T YESSS IT IT IT T YESSS", "/help"];
@@ -49,7 +50,7 @@ client.on("messageCreate", async message => {
 			await storeMessage(message, ctx, address, replyTo);
 		} else {
 			await autoReply(message, ctx);
-			await storeMessage(message, ctx, message.cleanContent, replyTo);
+			await storeMessage(message, ctx, loggedContent(message.content, message.channel), replyTo);
 		}
 	} catch (e) {
 		logError("error in messageCreate", e);
@@ -72,7 +73,7 @@ client.on("messageUpdate", async (_old, updated) => {
 	try {
 		const message = updated.partial ? await updated.fetch() : updated;
 		if (!message.inGuild() || message.author.bot) return;
-		const changed = updateMessageContent(message.id, toSentences(message.cleanContent));
+		const changed = updateMessageContent(message.id, toSentences(loggedContent(message.content, message.channel)));
 		if (changed) invalidateCorpus(changed.guildId, changed.scope);
 	} catch (e) {
 		logError("error in messageUpdate", e);

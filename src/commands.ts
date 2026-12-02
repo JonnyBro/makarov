@@ -13,6 +13,7 @@ import { applyRemoval, historyRunning, logChannelHistory, type HistoryStats } fr
 import { generateText, hasEnoughFrom, makeMeme, MIN_AUTHOR_SENTENCES, randomFile, randomUrl } from "./content.js";
 import { contextFor, type ChannelContext } from "./context.js";
 import { resolveEmojis } from "./emoji.js";
+import { resolveMentions } from "./mentions.js";
 import { logError } from "./logger.js";
 import { getSettings, isSettingKey, setSetting, SETTINGS, type SettingKey } from "./settings.js";
 import { forgetAuthor, getChannelType, guildChannels, setChannelType, type ChannelType } from "./storage.js";
@@ -29,7 +30,7 @@ const HELP = [
 	"Ping me or reply to my message and I'll answer using what was said in this chat. " +
 		"I also reply to random messages sometimes.",
 	"",
-	"`/gen [text] [user]` - generate text, continuing yours if given; with `user` - in the style of that person",
+	"`/gen [text] [user]` - generate text, continuing yours if given, or in the style of `user`",
 	"`/impact [words] [user]`, `/lobster [words] [user]` - meme from a random image of this chat",
 	"`/urlgen`, `/attgen` - random link or file from this chat",
 	"`/forget [user]` - delete everything I logged from you (admins can pick a user)",
@@ -53,9 +54,9 @@ export const commandData = [
 				.setDescription("Which logs this channel uses")
 				.setRequired(true)
 				.addChoices(
-					{ name: "common — shared by all common channels", value: "common" },
-					{ name: "private — shared by all private channels", value: "private" },
-					{ name: "channel — only this channel", value: "channel" },
+					{ name: "common: shared by all common channels", value: "common" },
+					{ name: "private: shared by all private channels", value: "private" },
+					{ name: "channel: only this channel", value: "channel" },
 				),
 		)
 		.setDefaultMemberPermissions(admin)
@@ -204,7 +205,7 @@ async function logHistory(i: Interaction) {
 		`Logging history of ${channels.length} channel(s). Random replies are paused until it's done. ` +
 			"Progress will be posted below.",
 	);
-	const status = await i.channel.send({ content: "Starting…", ...noMentions });
+	const status = await i.channel.send({ content: "Starting...", ...noMentions });
 	historyRunning.add(i.guildId);
 	runHistory(channels, status)
 		.catch(e => logError("log_history crashed", e))
@@ -245,7 +246,8 @@ async function gen(i: Interaction) {
 		prefix: i.options.getString("text") ?? undefined,
 		authorId: target?.id,
 	});
-	const text = generated && i.channel ? resolveEmojis(generated, i.channel) : generated;
+	const text =
+		generated && i.channel ? resolveEmojis(await resolveMentions(generated, i.guild), i.channel) : generated;
 	if (!text) return void (await i.editReply("I have nothing to say yet."));
 	await i.editReply({ content: target ? `**${target.name}**: ${text}` : text, ...noMentions });
 }
@@ -294,7 +296,7 @@ async function forget(i: Interaction) {
 async function showSettings(i: Interaction) {
 	const settings = getSettings(i.guildId);
 	const lines = (Object.keys(SETTINGS) as SettingKey[]).map(
-		key => `${key} = ${settings[key]}  (${SETTINGS[key].min}–${SETTINGS[key].max}, ${SETTINGS[key].description})`,
+		key => `${key} = ${settings[key]}  (${SETTINGS[key].min}-${SETTINGS[key].max}, ${SETTINGS[key].description})`,
 	);
 	await i.reply({ content: `\`\`\`${lines.join("\n")}\`\`\``, flags: ephemeral });
 }

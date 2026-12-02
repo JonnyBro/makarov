@@ -1,9 +1,8 @@
 import { PermissionFlagsBits, type Collection, type Emoji, type GuildTextBasedChannel } from "discord.js";
 import { client } from "./client.js";
 
-// Logged text comes from cleanContent, which turns custom emojis "<:name:id>" into ":name:".
-// Discord only renders the full form, so the names are looked up again when the bot speaks.
-// The lookbehind/lookahead keep times like "12:30:45" and URLs out.
+// Emojis are logged as ":name:" and looked up again when the bot speaks.
+// The lookarounds skip times like "12:30:45" and URLs.
 const SHORTCODE = /(?<![\w/]):([\w~]{2,32}):(?!\w)/g;
 const HAS_LETTER = /[a-z]/i;
 

@@ -4,6 +4,7 @@ import type { ChannelContext } from "./context.js";
 import { REPLY_WINDOW_MS } from "./db.js";
 import { invalidateCorpus } from "./markov.js";
 import { releaseImages, saveAttachment } from "./media.js";
+import { loggedContent } from "./mentions.js";
 import {
 	getHistoryProgress,
 	insertLink,
@@ -104,16 +105,20 @@ async function storeBatch(batch: Collection<string, Message<true>>, ctx: Channel
 	for (const [i, msg] of messages.entries()) {
 		if (msg.author.id === client.user!.id || msg.author.bot) continue;
 		const previous = messages[i + 1] ? previousOf(messages[i + 1]) : undefined;
-		const attachments = await storeMessage(msg, ctx, msg.cleanContent, replyTarget(msg, previous));
+		const attachments = await storeMessage(
+			msg,
+			ctx,
+			loggedContent(msg.content, msg.channel),
+			replyTarget(msg, previous),
+		);
 		if (attachments < 0) continue;
 		stats.messages++;
 		stats.attachments += attachments;
 	}
 }
 
-// First pages down from the newest messages to where the previous run started (filling gaps from when the bot
-// was offline), then continues down from the oldest stored message. Progress is saved after every batch,
-// so after a restart log_history picks up where it stopped.
+// Fills the gap since the last run, then goes on from the oldest stored message.
+// Progress is saved after every batch, so a restart doesn't lose it.
 export async function logChannelHistory(
 	channel: GuildTextBasedChannel,
 	ctx: ChannelContext,

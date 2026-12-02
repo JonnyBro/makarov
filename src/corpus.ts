@@ -1,6 +1,5 @@
-// The corpus is flat arrays of token ids, sentences are wrapped in BEGIN/END.
-// The next word is a random occurrence of the context in the corpus: this automatically
-// weights by frequency, and the same index works for generating both forwards and backwards.
+// Flat arrays of token ids with sentences wrapped in BEGIN/END. The next word comes from a random occurrence
+// of the context, which weights by frequency and works both forwards and backwards.
 import { FUNCTION_WORDS, isTopicWord, normalize, signature, stem, tokenize } from "./text.js";
 
 const BEGIN = 0;
@@ -34,10 +33,8 @@ class IntList {
 	}
 }
 
-// Occurrence positions of every context: contexts are sorted in a Float64Array (binary search), positions are
-// stored contiguously in one Int32Array. Everything is typed arrays so a built index can be transferred
-// from a worker without copying.
-// New messages accumulate in delta and are merged on the next rebuild.
+// Sorted contexts in a Float64Array and their positions in one Int32Array, so a worker can transfer it without
+// copying. New messages go to delta until the next rebuild.
 export interface IndexState {
 	ctx: Float64Array;
 	starts: Int32Array;

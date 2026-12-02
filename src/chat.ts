@@ -1,10 +1,11 @@
-import { cleanContent, type Message } from "discord.js";
+import type { Message } from "discord.js";
 import { client } from "./client.js";
 import { historyRunning } from "./collector.js";
 import { generateText, hasEnoughFrom, quiet, randomMedia, type Payload } from "./content.js";
 import type { ChannelContext } from "./context.js";
 import { tokenize } from "./markov.js";
 import { resolveEmojis } from "./emoji.js";
+import { loggedContent, resolveMentions } from "./mentions.js";
 import { getSettings } from "./settings.js";
 import { signature } from "./text.js";
 
@@ -75,7 +76,7 @@ function typingDelay(text: string) {
 async function send(message: Message<true>, payload: Payload, asReply: boolean) {
 	const original = payload.content;
 	if (original) {
-		const content = resolveEmojis(original, message.channel);
+		const content = resolveEmojis(await resolveMentions(original, message.guild), message.channel);
 		if (!content && !payload.files) return;
 		payload = { ...payload, content };
 	}
@@ -99,7 +100,7 @@ async function send(message: Message<true>, payload: Payload, asReply: boolean) 
 export function getAddress(message: Message<true>): string | null {
 	const botId = client.user!.id;
 	if (!message.mentions.users.has(botId) && message.mentions.repliedUser?.id !== botId) return null;
-	return cleanContent(message.content.replace(new RegExp(`<@!?${botId}>`, "g"), " "), message.channel).trim();
+	return loggedContent(message.content.replace(new RegExp(`<@!?${botId}>`, "g"), " "), message.channel).trim();
 }
 
 function mentionsBotName(message: Message<true>): boolean {
