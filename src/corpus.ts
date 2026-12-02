@@ -142,6 +142,10 @@ export interface GenerateOptions {
 	// Share of the phrase that may be copied verbatim from a single message
 	maxOverlap?: number;
 	candidates?: number;
+	// Preferred number of words; phrases far from it score lower
+	targetLength?: number;
+	// Exact copies of a message are fine (short answers like "завтра вечером")
+	allowCopies?: boolean;
 	// Signatures (see text.ts) of phrases that must not be repeated
 	avoid?: Set<string>;
 }
@@ -477,7 +481,7 @@ export class Corpus {
 		return false;
 	}
 
-	private score(tokens: Token[], seeds: number[][]): number {
+	private score(tokens: Token[], seeds: number[][], targetLength?: number): number {
 		const n = tokens.length;
 		if (!n) return 0;
 		const distinct = new Set(tokens.map(t => t.key));
@@ -487,10 +491,13 @@ export class Corpus {
 		if (n > 25) s -= (n - 25) * 0.3;
 		s -= (1 - distinct.size / n) * 6;
 		for (const group of seeds) if (group.some(id => distinct.has(id))) s += 3;
+		if (targetLength) s -= Math.abs(Math.log2((n + 1) / (targetLength + 1))) * 1.5;
 
 		// Phrases that look cut off: "пошли в", "ну и", "короче," or an unclosed quote
 		const last = tokens[n - 1];
-		if (FUNCTION_WORDS.has(this.keyStr[last.key])) s -= 3;
+		// A keyword at the end is fine even if it's "да"
+		const lastIsSeed = seeds.some(group => group.includes(last.key));
+		if (FUNCTION_WORDS.has(this.keyStr[last.key]) && !lastIsSeed) s -= 3;
 		if (DANGLING.test(last.surface)) s -= 1.5;
 		const text = tokens.map(t => t.surface).join(" ");
 		if ((text.match(/"/g)?.length ?? 0) % 2) s -= 1.5;
@@ -499,7 +506,7 @@ export class Corpus {
 	}
 
 	generate(opts: GenerateOptions = {}): string | null {
-		const { coherence = 0.85, maxOverlap = 0.7, candidates = 24, avoid } = opts;
+		const { coherence = 0.85, maxOverlap = 0.7, candidates = 24, avoid, targetLength, allowCopies } = opts;
 		const seeds = this.seedGroups(opts.seeds ?? []);
 		const prefixWords = opts.prefix ? tokenize(opts.prefix) : [];
 		const prefix: Token[] = prefixWords.map(w => ({ key: this.keyIds.get(normalize(w)) ?? -1, surface: w }));
@@ -515,7 +522,8 @@ export class Corpus {
 			for (let i = 0; i < candidates; i++) {
 				const seed = seeds.length && Math.random() < 0.8 ? this.pickSeed(seeds[randInt(seeds.length)]) : null;
 				const tokens = this.candidate(seed, prefix, c);
-				if (tokens && (tokens.length || prefix.length)) pool.push({ tokens, score: this.score(tokens, seeds) });
+				if (tokens && (tokens.length || prefix.length))
+					pool.push({ tokens, score: this.score(tokens, seeds, targetLength) });
 			}
 			pool.sort((a, b) => b.score - a.score);
 
@@ -525,7 +533,7 @@ export class Corpus {
 					repeatFallback ??= tokens;
 					continue;
 				}
-				if (!this.overlapsTooMuch(keys, maxOverlap)) return this.render(prefix, tokens);
+				if (allowCopies || !this.overlapsTooMuch(keys, maxOverlap)) return this.render(prefix, tokens);
 				if (!fallback && !this.isExactCopy(keys)) fallback = tokens;
 				if (Math.random() < 1 / ++copies) copyFallback = tokens;
 			}

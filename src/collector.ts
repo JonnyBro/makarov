@@ -81,7 +81,8 @@ export async function storeMessage(
 		replyTo,
 	};
 	// Empty content is stored too: attachments are later deleted by message_id
-	if (!insertMessage(meta, content)) return -1;
+	const reactions = message.reactions.cache.reduce((sum, r) => sum + r.count, 0);
+	if (!insertMessage(meta, content, reactions)) return -1;
 	for (const url of text.match(URL_RE) ?? []) insertLink(meta, url);
 	for (const att of message.attachments.values())
 		await saveAttachment(
@@ -90,6 +91,22 @@ export async function storeMessage(
 			QUOTA_BYTES,
 		);
 	return message.attachments.size;
+}
+
+// The bot's own phrase that people liked joins the corpus like a message of the bot
+export function storeBotPhrase(ctx: ChannelContext, messageId: string, text: string, createdAt: number) {
+	const meta: MessageMeta = {
+		messageId,
+		guildId: ctx.guildId,
+		scope: ctx.scope,
+		channelId: ctx.channelId,
+		authorId: client.user!.id,
+		createdAt,
+		nsfw: ctx.nsfw,
+		replyTo: null,
+	};
+	const content = toSentences(text);
+	if (content) insertMessage(meta, content);
 }
 
 export interface HistoryStats {

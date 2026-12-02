@@ -6,15 +6,27 @@ import { stripEmojis } from "./emoji.js";
 import { mentionsToNames } from "./mentions.js";
 import { genImpact, genLobster } from "./images.js";
 import { logError } from "./logger.js";
-import { Corpus, getCorpus, type GenerateOptions } from "./markov.js";
+import { Corpus, getCorpus, tokenize, type GenerateOptions } from "./markov.js";
 import { getSettings } from "./settings.js";
-import { deleteAttachmentRow, findReplies, randomAttachmentRow, randomImageHash, randomLinks } from "./storage.js";
+import {
+	choice,
+	deleteAttachmentRow,
+	findReplies,
+	randomAttachmentRow,
+	randomImageHash,
+	randomLinks,
+} from "./storage.js";
+import { answerStems, questionKind } from "./text.js";
 
 export type Payload = Pick<MessageCreateOptions, "content" | "files" | "allowedMentions">;
 
 export const quiet = { allowedMentions: { parse: [], repliedUser: false } } as const;
 
 const SECOND_SENTENCE_CHANCE = 0.15;
+const LONG_MESSAGE_SECOND_SENTENCE_CHANCE = 0.4;
+const LONG_MESSAGE_WORDS = 15;
+// Share of questions that get an answer of their kind ("кто?" -> a person, "когда?" -> a time) instead of a usual one
+const QUESTION_CHANCE = 0.6;
 // Fewer answers than this to similar messages is too little to build a reply from
 const MIN_DIALOGUE_REPLIES = 2;
 // Discord: Unknown Channel / Unknown Message, i.e. the message with the file was deleted
@@ -34,6 +46,28 @@ export interface TextRequest {
 	dialogue?: boolean;
 	// Signatures of recent bot phrases that shouldn't be repeated
 	avoid?: Set<string>;
+	// A reply in a chat: its length follows the context, and questions get answers of their kind
+	chat?: boolean;
+	// People who talked in the channel recently, for "кто?" questions
+	people?: string[];
+}
+
+function targetLength(words: number) {
+	return Math.min(20, Math.max(3, Math.round(words * 1.2) + 1));
+}
+
+// "кто?" gets a mention of someone from the chat, "когда?" a phrase about time, "да или нет?" a short answer
+function answerQuestion(corpus: Corpus, req: TextRequest, opts: GenerateOptions): string | null {
+	const kind = questionKind(req.context!);
+	if (!kind || Math.random() >= QUESTION_CHANCE) return null;
+	if (kind === "who") {
+		if (!req.people?.length) return null;
+		const mention = `<@${choice(req.people)}>`;
+		const tail = Math.random() < 0.5 ? corpus.generate({ ...opts, targetLength: 3 }) : null;
+		return tail ? `${mention} ${tail}` : mention;
+	}
+	const targetLength = kind === "yesno" ? 2 : 5;
+	return corpus.generate({ ...opts, seeds: answerStems(kind), targetLength, allowCopies: true });
 }
 
 // Builds a reply out of what people answered to messages similar to the context. Short answers like "го" or "хз"
@@ -60,14 +94,22 @@ export async function generateText(ctx: ChannelContext, req: TextRequest = {}): 
 		}
 
 		const corpus = await getCorpus(ctx.guildId, ctx.scope, req.authorId);
+		const words = req.chat && req.context ? tokenize(req.context).length : 0;
 		const opts: GenerateOptions = {
 			coherence: settings.coherence,
 			maxOverlap: settings.maxOverlap,
 			seeds: req.context ? corpus.pickKeywords(req.context, req.thread) : undefined,
 			avoid: req.avoid,
+			targetLength: words ? targetLength(words) : undefined,
 		};
+		if (req.chat && req.context) {
+			const answer = answerQuestion(corpus, req, opts);
+			if (answer) return answer;
+		}
+
 		const first = corpus.generate({ ...opts, prefix: req.prefix });
-		if (!first || !req.allowSecondSentence || Math.random() >= SECOND_SENTENCE_CHANCE) return first;
+		const secondChance = words > LONG_MESSAGE_WORDS ? LONG_MESSAGE_SECOND_SENTENCE_CHANCE : SECOND_SENTENCE_CHANCE;
+		if (!first || !req.allowSecondSentence || Math.random() >= secondChance) return first;
 		const second = corpus.generate(opts);
 		return second && second !== first ? `${first}\n${second}` : first;
 	} catch (e) {

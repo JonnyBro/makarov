@@ -1,6 +1,6 @@
 import type { Message } from "discord.js";
 import { client } from "./client.js";
-import { historyRunning } from "./collector.js";
+import { historyRunning, storeBotPhrase } from "./collector.js";
 import { generateText, hasEnoughFrom, quiet, randomMedia, type Payload } from "./content.js";
 import type { ChannelContext } from "./context.js";
 import { tokenize } from "./markov.js";
@@ -17,6 +17,8 @@ const MIN_IGNORED_MULTIPLIER = 0.1;
 // Being ignored is forgotten after this long, so a quiet chat doesn't silence the bot forever
 const IGNORE_FORGET_MS = 60 * 60 * 1000;
 const RECENT_PHRASES = 20;
+// Phrases sent lately, to learn the ones people react to
+const SENT_MEMORY = 200;
 const THREAD_SIZE = 6;
 // Older messages are a different conversation already
 const THREAD_MS = 10 * 60 * 1000;
@@ -35,10 +37,19 @@ interface Engagement {
 	lastEngagedAt: number;
 	recent: string[];
 	// People's messages in the channel, oldest first
-	thread: { text: string; at: number }[];
+	thread: { text: string; at: number; authorId: string }[];
 }
 
 const engagement = new Map<string, Engagement>();
+const sentPhrases = new Map<string, { text: string; ctx: ChannelContext; at: number }>();
+
+// Someone reacted to a phrase of the bot or answered it: it was good, so it goes to the corpus
+export function rememberHit(messageId: string) {
+	const phrase = sentPhrases.get(messageId);
+	if (!phrase) return;
+	sentPhrases.delete(messageId);
+	storeBotPhrase(phrase.ctx, messageId, phrase.text, phrase.at);
+}
 
 function stateOf(channelId: string): Engagement {
 	let state = engagement.get(channelId);
@@ -79,17 +90,17 @@ function chanceMultiplier(channelId: string) {
 	return multiplier;
 }
 
-// Earlier messages of the conversation, newest first. The current one is added after reading.
-function takeThread(channelId: string, text: string): string[] {
-	const state = stateOf(channelId);
+// Earlier messages of the conversation, newest first, and everyone who wrote them or the current one.
+// The current message is added after reading.
+function takeThread(message: Message<true>, text: string) {
+	const state = stateOf(message.channelId);
 	const now = Date.now();
-	const thread = state.thread
-		.filter(m => now - m.at < THREAD_MS)
-		.map(m => m.text)
-		.reverse();
-	if (text.trim()) state.thread.push({ text, at: now });
+	const fresh = state.thread.filter(m => now - m.at < THREAD_MS);
+	const thread = fresh.map(m => m.text).reverse();
+	const people = [...new Set([...fresh.map(m => m.authorId), message.author.id])];
+	if (text.trim()) state.thread.push({ text, at: now, authorId: message.author.id });
 	if (state.thread.length > THREAD_SIZE) state.thread.shift();
-	return thread;
+	return { thread, people };
 }
 
 // The bot's phrase this message answers: the one it replies to, or the bot's last phrase if it was just said
@@ -115,7 +126,7 @@ function typingDelay(text: string) {
 	return Math.min(4000, 700 + text.length * 35) * (0.8 + Math.random() * 0.4);
 }
 
-async function send(message: Message<true>, payload: Payload, asReply: boolean) {
+async function send(message: Message<true>, ctx: ChannelContext, payload: Payload, asReply: boolean) {
 	const original = payload.content;
 	if (original) {
 		const content = resolveEmojis(await resolveMentions(original, message.guild), message.channel);
@@ -136,6 +147,10 @@ async function send(message: Message<true>, payload: Payload, asReply: boolean) 
 	if (original) {
 		state.recent.push(signature(original));
 		if (state.recent.length > RECENT_PHRASES) state.recent.shift();
+		if (!/https?:\/\//.test(original)) {
+			sentPhrases.set(sent.id, { text: original, ctx, at: sent.createdTimestamp });
+			if (sentPhrases.size > SENT_MEMORY) sentPhrases.delete(sentPhrases.keys().next().value!);
+		}
 	}
 }
 
@@ -162,7 +177,7 @@ async function mirrorTarget(message: Message<true>, ctx: ChannelContext): Promis
 }
 
 export async function autoReply(message: Message<true>, ctx: ChannelContext) {
-	const thread = takeThread(ctx.channelId, message.cleanContent);
+	const { thread, people } = takeThread(message, message.cleanContent);
 	// The corpus is incomplete while log_history runs, so stay quiet
 	if (historyRunning.has(ctx.guildId)) return;
 	const settings = getSettings(ctx.guildId);
@@ -174,37 +189,41 @@ export async function autoReply(message: Message<true>, ctx: ChannelContext) {
 
 	if (Math.random() * 100 < settings.mediaChance) {
 		const media = await randomMedia(ctx);
-		if (media) return send(message, media, false);
+		if (media) return send(message, ctx, media, false);
 	}
 
 	const text = await generateText(ctx, {
 		context: message.cleanContent,
 		thread,
+		people,
+		chat: true,
 		allowSecondSentence: true,
 		authorId: await mirrorTarget(message, ctx),
 		dialogue: true,
 		avoid: avoidSet(ctx.channelId),
 	});
-	if (text) await send(message, { content: text, ...quiet }, false);
+	if (text) await send(message, ctx, { content: text, ...quiet }, false);
 }
 
 export async function directReply(message: Message<true>, ctx: ChannelContext, context: string) {
 	noteEngagement(ctx.channelId);
-	const thread = takeThread(ctx.channelId, context);
+	const { thread, people } = takeThread(message, context);
 	const botPhrase = await answeredBotPhrase(message);
 	// Its own phrase goes first, so the bot keeps the topic it brought up
 	if (botPhrase) thread.unshift(botPhrase);
 	if (!tokenize(context).length && Math.random() * 100 < getSettings(ctx.guildId).mediaChance) {
 		const media = await randomMedia(ctx);
-		if (media) return send(message, media, true);
+		if (media) return send(message, ctx, media, true);
 	}
 	const text = await generateText(ctx, {
 		context,
 		thread,
+		people,
+		chat: true,
 		allowSecondSentence: true,
 		authorId: await mirrorTarget(message, ctx),
 		dialogue: true,
 		avoid: avoidSet(ctx.channelId),
 	});
-	if (text) await send(message, { content: text, ...quiet }, true);
+	if (text) await send(message, ctx, { content: text, ...quiet }, true);
 }

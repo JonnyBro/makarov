@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import { Corpus, type CorpusState } from "./corpus.js";
 import { DB_PATH } from "./db.js";
 import { logError } from "./logger.js";
+import { corpusChunks } from "./rows.js";
 import { rowsSince } from "./storage.js";
 
 export { Corpus, normalize, tokenize, type GenerateOptions } from "./corpus.js";
@@ -31,13 +32,6 @@ let queue: Promise<unknown> = Promise.resolve();
 // Under tsx (pnpm dev) the .ts sources run, after a build it's .js
 const workerUrl = new URL(`./corpus-worker${import.meta.url.endsWith(".ts") ? ".ts" : ".js"}`, import.meta.url);
 
-function* contents(rows: Iterable<{ id: number; content: string }>, state: { lastId: number }) {
-	for (const row of rows) {
-		state.lastId = row.id;
-		yield row.content;
-	}
-}
-
 // Big corpora are built in a worker so the bot doesn't freeze for seconds. Builds run one at a time:
 // each holds the whole corpus in memory, two huge ones at once may not fit.
 function buildInWorker(guildId: string, scope: string): Promise<Built> {
@@ -57,7 +51,7 @@ function buildInWorker(guildId: string, scope: string): Promise<Built> {
 
 function buildHere(guildId: string, scope: string, authorId: string): Built {
 	const state = { lastId: 0 };
-	const corpus = Corpus.fromChunks(contents(rowsSince(guildId, scope, 0, authorId), state));
+	const corpus = Corpus.fromChunks(corpusChunks(rowsSince(guildId, scope, 0, authorId), state));
 	return { corpus, lastId: state.lastId };
 }
 
@@ -101,7 +95,7 @@ export async function getCorpus(guildId: string, scope: string, authorId?: strin
 	entry ??= await build(key, guildId, scope, authorId);
 
 	const fresh = { lastId: entry.lastId };
-	for (const content of contents(rowsSince(guildId, scope, entry.lastId, authorId), fresh))
+	for (const content of corpusChunks(rowsSince(guildId, scope, entry.lastId, authorId), fresh))
 		entry.corpus.addText(content);
 	entry.lastId = fresh.lastId;
 

@@ -7,11 +7,13 @@ Discord bot in TypeScript (discord.js) that generates gibberish with markov chai
 - Replies to random messages with a `chance`% chance, at most once per `timeout` seconds. If you say its name, the chance triples. Sometimes it posts a random link or file from the chat instead (`mediaChance`).
 - Always answers when pinged or replied to, using the rarest words of your message as the topic. If your message has few of them ("ахах", "да"), it takes the topic from its own phrase you answered, then from the last few messages of the channel.
 - Remembers what people answered to what, so "кто в доту?" can get "го через час". `dialogue` sets how often it answers this way.
+- Answers questions in kind: "кто?" gets a mention of someone who talked recently, "когда?" a phrase about time, a yes/no question a short "да", "нет" or "хз".
+- Keeps replies about as long as your message: "ок" gets a few words, a wall of text may get two sentences.
 - Talks less when ignored and more right after someone talks to it. It doesn't repeat its last 20 phrases.
 - With `mirror` it answers people with their own words (needs 20+ of their sentences).
 - Uses custom emojis from the server and mentions people without pinging them.
 
-Phrases are built from two words of context, sometimes one (`coherence`). Words match regardless of case and punctuation, topics match by stem ("кот", "кота", "котами"). Phrases that copy too much of one message (`maxOverlap`) or look cut off are dropped.
+Phrases are built from two words of context, sometimes one (`coherence`). Words match regardless of case and punctuation, topics match by stem ("кот", "кота", "котами"). Phrases that copy too much of one message (`maxOverlap`) or look cut off are dropped. Messages with 2+ reactions or replies count twice, so the bot talks more like the funny ones. Its own phrases that people reacted to or answered join the corpus too.
 
 Edited and deleted messages are updated in the database. Images are downscaled and kept in `data/images/` with a quota per server (`image_quota_mb`, 500 MB by default). Other files aren't downloaded. Nothing from NSFW channels is posted in regular ones.
 

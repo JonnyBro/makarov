@@ -1,4 +1,5 @@
 import { db } from "./db.js";
+import { ROW_COLUMNS, type CorpusRow } from "./rows.js";
 import { searchStems } from "./text.js";
 
 export const CHANNEL_TYPES = ["channel", "common", "private"] as const;
@@ -60,8 +61,8 @@ const q = {
 	messageExists: db.prepare<[string], number>("SELECT 1 FROM messages WHERE message_id = ?").pluck(),
 	insertMessage: db.prepare(
 		`INSERT OR IGNORE INTO messages
-			(message_id, guild_id, scope, channel_id, author_id, created_at, content, reply_to)
-		VALUES (@messageId, @guildId, @scope, @channelId, @authorId, @createdAt, @content, @replyTo)`,
+			(message_id, guild_id, scope, channel_id, author_id, created_at, content, reply_to, reactions)
+		VALUES (@messageId, @guildId, @scope, @channelId, @authorId, @createdAt, @content, @replyTo, @reactions)`,
 	),
 	insertStems: db.prepare("INSERT INTO messages_fts (rowid, stems) VALUES (?, ?)"),
 	deleteStems: db.prepare("DELETE FROM messages_fts WHERE rowid = ?"),
@@ -117,12 +118,14 @@ const q = {
 	topScopes: db.prepare<[number], { guildId: string; scope: string }>(
 		"SELECT guild_id AS guildId, scope FROM messages GROUP BY guild_id, scope ORDER BY COUNT(*) DESC LIMIT ?",
 	),
-	rowsSinceByAuthor: db.prepare<[string, string, string, number], { id: number; content: string }>(
-		"SELECT id, content FROM messages WHERE guild_id = ? AND scope = ? AND author_id = ? AND id > ? ORDER BY id",
+	rowsSinceByAuthor: db.prepare<[string, string, string, number], CorpusRow>(
+		`SELECT ${ROW_COLUMNS} FROM messages
+		WHERE guild_id = ? AND scope = ? AND author_id = ? AND id > ? ORDER BY id`,
 	),
-	rowsSince: db.prepare<[string, string, number], { id: number; content: string }>(
-		"SELECT id, content FROM messages WHERE guild_id = ? AND scope = ? AND id > ? ORDER BY id",
+	rowsSince: db.prepare<[string, string, number], CorpusRow>(
+		`SELECT ${ROW_COLUMNS} FROM messages WHERE guild_id = ? AND scope = ? AND id > ? ORDER BY id`,
 	),
+	addReactions: db.prepare("UPDATE messages SET reactions = MAX(0, reactions + ?) WHERE message_id = ?"),
 	randomLinks: db
 		.prepare<[string, string, number, number], string>(
 			"SELECT url FROM links WHERE guild_id = ? AND scope = ? AND (nsfw = 0 OR ?) ORDER BY RANDOM() LIMIT ?",
@@ -165,9 +168,9 @@ function indexStems(rowId: number | bigint, content: string) {
 	if (stems) q.insertStems.run(rowId, stems);
 }
 
-export function insertMessage(meta: MessageMeta, content: string): boolean {
+export function insertMessage(meta: MessageMeta, content: string, reactions = 0): boolean {
 	const { nsfw: _nsfw, ...row } = meta;
-	const result = q.insertMessage.run({ ...row, content });
+	const result = q.insertMessage.run({ ...row, content, reactions });
 	if (!result.changes) return false;
 	indexStems(result.lastInsertRowid, content);
 	return true;
@@ -235,6 +238,10 @@ export const forgetAuthor = db.transaction((guildId: string, authorId: string) =
 export function rowsSince(guildId: string, scope: string, afterId: number, authorId?: string) {
 	if (authorId) return q.rowsSinceByAuthor.iterate(guildId, scope, authorId, afterId);
 	return q.rowsSince.iterate(guildId, scope, afterId);
+}
+
+export function addReactions(messageId: string, delta: number) {
+	q.addReactions.run(delta, messageId);
 }
 
 export function randomLinks(guildId: string, scope: string, allowNsfw: boolean, limit: number): string[] {

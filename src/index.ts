@@ -1,5 +1,5 @@
 import { ActivityType, MessageFlags } from "discord.js";
-import { autoReply, directReply, getAddress, isLastBotMessage, noteEngagement } from "./chat.js";
+import { autoReply, directReply, getAddress, isLastBotMessage, noteEngagement, rememberHit } from "./chat.js";
 import { cfg, client } from "./client.js";
 import { applyRemoval, storeMessage, toSentences, trackChannelMessage } from "./collector.js";
 import { commandData, handleCommand } from "./commands.js";
@@ -7,7 +7,7 @@ import { contextFor } from "./context.js";
 import { logError, logInfo } from "./logger.js";
 import { invalidateCorpus, warmUp } from "./markov.js";
 import { loggedContent } from "./mentions.js";
-import { choice, deleteMessages, topScopes, updateMessageContent } from "./storage.js";
+import { addReactions, choice, deleteMessages, topScopes, updateMessageContent } from "./storage.js";
 
 const DEFAULT_STATUSES = ["Remember, no GenAI.", "Last I **can** read messages", "T YESSS IT IT IT T YESSS", "/help"];
 
@@ -43,6 +43,8 @@ client.on("messageCreate", async message => {
 	try {
 		const ctx = contextFor(message.channel);
 		if (!ctx) return;
+		if (message.reference?.messageId && message.mentions.repliedUser?.id === client.user!.id)
+			rememberHit(message.reference.messageId);
 		const address = getAddress(message);
 		if (address !== null) {
 			await directReply(message, ctx, address);
@@ -81,8 +83,23 @@ client.on("messageUpdate", async (_old, updated) => {
 });
 
 client.on("messageReactionAdd", (reaction, user) => {
-	if (!user.bot && isLastBotMessage(reaction.message.channelId, reaction.message.id))
-		noteEngagement(reaction.message.channelId);
+	if (user.bot) return;
+	try {
+		addReactions(reaction.message.id, 1);
+		rememberHit(reaction.message.id);
+	} catch (e) {
+		logError("error in messageReactionAdd", e);
+	}
+	if (isLastBotMessage(reaction.message.channelId, reaction.message.id)) noteEngagement(reaction.message.channelId);
+});
+
+client.on("messageReactionRemove", (reaction, user) => {
+	if (user.bot) return;
+	try {
+		addReactions(reaction.message.id, -1);
+	} catch (e) {
+		logError("error in messageReactionRemove", e);
+	}
 });
 
 client.on("messageDelete", message => {

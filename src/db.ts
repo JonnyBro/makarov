@@ -137,6 +137,7 @@ const upgrades: (() => void)[] = [
 	},
 	// Bookkeeping table of the removed import from the Python version's text logs
 	() => db.exec("DROP TABLE IF EXISTS migrations"),
+	() => db.exec("ALTER TABLE messages ADD COLUMN reactions INTEGER NOT NULL DEFAULT 0"),
 ];
 
 const version = db.pragma("user_version", { simple: true }) as number;

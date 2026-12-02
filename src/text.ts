@@ -94,3 +94,33 @@ export function searchStems(text: string): string[] {
 export function signature(text: string) {
 	return tokenize(text).map(normalize).join(" ");
 }
+
+const words = (list: string) => new Set(list.split(" "));
+const WHO = words("кто кого кому кем ком who");
+const WHEN = words("когда when");
+// Any of these makes it an open question, not a yes/no one
+const OTHER_QUESTION = words(
+	"что чего чем чему зачем почему где куда откуда как какой какая какое какие сколько чей чья чьё чье " +
+		"what why where how which whose",
+);
+
+export type QuestionKind = "who" | "when" | "yesno";
+
+export function questionKind(text: string): QuestionKind | null {
+	if (!text.includes("?")) return null;
+	const keys = tokenize(text).map(normalize);
+	if (keys.some(k => WHO.has(k))) return "who";
+	if (keys.some(k => WHEN.has(k))) return "when";
+	return keys.some(k => OTHER_QUESTION.has(k)) ? null : "yesno";
+}
+
+const TIME_WORDS = (
+	"завтра сегодня послезавтра вечером утром ночью днем потом позже скоро никогда щас сейчас " +
+	"неделю месяц год выходных понедельник пятницу часов минут"
+).split(" ");
+const ANSWER_WORDS = "да нет неа ага хз конечно наверное возможно естественно разумеется канеш ясен".split(" ");
+
+// Stems to build an answer around, for questions that have a typical kind of answer
+export function answerStems(kind: "when" | "yesno"): string[] {
+	return (kind === "when" ? TIME_WORDS : ANSWER_WORDS).map(w => stem(normalize(w)));
+}
